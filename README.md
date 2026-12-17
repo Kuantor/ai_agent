@@ -1,8 +1,10 @@
 # ai_agent
 
-A primitive RAG agent for [KuantorFlow](https://github.com/Kuantor/kuantorflow):
-answers English-learning questions grounded in a local knowledge base, with
-Claude (Anthropic API) as the language model.
+The RAG agent behind Mykola, the AI study companion in
+[KuantorFlow](https://github.com/Kuantor/kuantorflow): it answers
+English-learning questions grounded in a local knowledge base, with Claude
+(Anthropic API) as the language model. KuantorFlow imports it as a library,
+so this is the code Mykola runs on the live site.
 
 ## How it works
 
@@ -25,7 +27,7 @@ question ──> retrieval (TF-IDF over knowledge/*.md) ──> top-3 chunks
 ## Setup
 
 ```powershell
-cd C:\Users\38050\Documents\!Projects\ai_agent
+cd ai_agent
 python -m venv venv
 .\venv\Scripts\pip install -r requirements.txt
 copy .env.example .env    # then put your real API key into .env
