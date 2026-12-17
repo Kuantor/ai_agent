@@ -147,7 +147,10 @@ knowledge-base retrieval — update them when you change the persona.
 
 ## Conventions
 
-- **`ANTHROPIC_API_KEY`** lives in this repo's own `.env` (gitignored),
-  separate from KuantorFlow's `.env`. Own venv.
+- **`ANTHROPIC_API_KEY`** lives in KuantorFlow's `.env`, not here
+  (Kuantor/kuantorflow#667). Mykola runs inside the web app, which loads that
+  file first, so this repo's `.env` holds no key. Only a standalone run
+  (`python agent.py`, `flask_app.py`) would need one here, ideally a key of its
+  own. Own venv.
 - **Never commit secrets.** Never duplicate this code into KuantorFlow.
 - Copyright guardrail: reference songs by title/theme, never full lyrics.
