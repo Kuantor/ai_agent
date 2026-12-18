@@ -11,7 +11,7 @@ so this is the code Mykola runs on the live site.
 ```
 question ──> retrieval (TF-IDF over knowledge/*.md) ──> top-3 chunks
                                                             │
-                    Claude (claude-opus-5) <── question + <context>
+                    Claude (claude-sonnet-5-5) <── question + <context>
                           │
                        answer (streamed)
 ```
