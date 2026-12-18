@@ -196,7 +196,10 @@
         try {
             const response = await fetch('/api/chat', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                // Rendered by KuantorFlow, this page passes its CSRF token
+                // (kuantorflow#647); standalone there is none and no header.
+                headers: { 'Content-Type': 'application/json'{% if csrf_token %},
+                           'X-CSRF-Token': {{ csrf_token|tojson }}{% endif %} },
                 body: JSON.stringify({ question, history: chatHistory, chat_id: chatId })
             });
 
