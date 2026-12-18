@@ -57,6 +57,14 @@ class _Text:
         self.text = text
 
 
+class _Thinking:
+    """What Sonnet 5.5 returns before a tool call (#99): a thinking block,
+    empty under the default display, which must go back exactly as it came."""
+    type = "thinking"
+    thinking = ""
+    signature = "sig"
+
+
 class _ToolUse:
     type = "tool_use"
 
@@ -108,7 +116,7 @@ class _Messages:
         n = len(self.calls)
         forced = kwargs.get("tool_choice") == {"type": "none"}
         if n <= self.tool_rounds and not (forced and self.obeys):
-            return _Stream(_Message([_ToolUse(n)], "tool_use"))
+            return _Stream(_Message([_Thinking(), _ToolUse(n)], "tool_use"))
         return _Stream(_Message([_Text(f"Here is what I found ({n}).")],
                                 "end_turn"))
 
@@ -174,6 +182,28 @@ def main():
     check("the cap being reached is logged",
           any(l.startswith("TOOL-ROUNDS-EXHAUSTED") and f"rounds={rounds}" in l
               for l in lines()))
+
+    print("preserved thinking (#99): the rounds only ever append")
+    assistant = [m for m in calls[-1]["messages"] if m["role"] == "assistant"]
+    check("each round's assistant turn goes back with its thinking block",
+          len(assistant) == rounds - 1
+          and all(isinstance(m["content"], list)
+                  and m["content"][0].type == "thinking" for m in assistant))
+
+    def same(m):
+        # The cache breakpoint moves to the newest message on every round
+        # (#71), and a marked message is sent as one text block rather than
+        # a string. Neither is an edit of what was said.
+        content = m["content"]
+        if isinstance(content, str):
+            content = [{"type": "text", "text": content}]
+        return (m["role"], [{k: v for k, v in b.items() if k != "cache_control"}
+                            if isinstance(b, dict) else b for b in content])
+
+    check("every request starts with the whole of the one before it, unchanged",
+          all([same(m) for m in a["messages"]]
+              == [same(m) for m in b["messages"][:len(a["messages"])]]
+              for a, b in zip(calls, calls[1:])))
 
     print("and if the reply is still empty, the guard behind it")
     agent = _agent(tool_rounds=99, obeys=False)

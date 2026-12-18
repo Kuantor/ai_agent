@@ -32,7 +32,10 @@ from rag import KnowledgeBase
 
 load_dotenv(Path(__file__).with_name(".env"))
 
-MODEL = "claude-opus-5"
+# Sonnet 5.5 since #99, for cost: Mykola was the site's biggest bill on Opus 5
+# (about 3.75 cents for a conversation's first message), and the same reply
+# costs about 60% less here, on the same tokenizer.
+MODEL = "claude-sonnet-5-5"
 MAX_TOKENS = 8192
 TOP_K = 3
 MAX_TOOL_ROUNDS = 5  # safety cap on tool-use iterations within one answer
@@ -46,7 +49,7 @@ RECAP_MAX_CONTEXT_CHARS = 12000  # most recent past-log text fed into a recap
 RECAP_MAX_TOKENS = 1024
 MYKOLA_SYMBOLIC_BIRTHDATE = datetime.date(1981, 12, 13)
 
-# Opus 5's safety classifiers can decline a request with a successful HTTP 200
+# Sonnet 5.5's safety classifiers can decline a request with a successful HTTP 200
 # carrying stop_reason "refusal" and no text. Left alone that reaches the
 # learner as a blank reply; Mykola says something instead, in his own voice.
 REFUSAL_REPLY = (
@@ -550,11 +553,15 @@ def _personalized_system(user_name=None, hidden_languages=None) -> str:
 # why the note is the other half. Replies fell to about 60 characters with it,
 # and the total time with them.
 #
-# Medium rather than low: low measured no faster here (2.48s to the first word,
-# against medium's 1.75s — within the noise of twelve calls, but there is no
-# case for the lower setting on this evidence), and it is the cheaper of the two
-# in quality.
-FAST_EFFORT = "medium"
+# Those numbers are Opus 5's. On Sonnet 5.5 (#99) the effort levels are
+# recalibrated, so a level no longer means what it did and neither turn
+# inherits the API's default any more: a normal turn runs at CHAT_EFFORT, one
+# step below the default, which is the starting point for chat with some tool
+# use, and fast thinking one step below that. At medium and above Sonnet 5.5
+# thinks briefly before almost every reply; at low it skips thinking on most
+# simple ones, which is the whole of what fast thinking asks for.
+CHAT_EFFORT = "medium"
+FAST_EFFORT = "low"
 
 FAST_BRIEF = (
     "Keep this reply as short as the question deserves. A greeting, a thank-you "
@@ -673,7 +680,7 @@ def _log_usage(message, first_word=None, elapsed=None, fast=False) -> None:
             return
         _usage_log.info(
             "in=%s out=%s cache_write=%s cache_read=%s stop=%s "
-            "first=%s total=%s fast=%s",
+            "first=%s total=%s fast=%s model=%s",
             getattr(u, "input_tokens", None),
             getattr(u, "output_tokens", None),
             getattr(u, "cache_creation_input_tokens", None),
@@ -682,6 +689,9 @@ def _log_usage(message, first_word=None, elapsed=None, fast=False) -> None:
             "-" if first_word is None else f"{first_word:.2f}",
             "-" if elapsed is None else f"{elapsed:.2f}",
             "yes" if fast else "no",
+            # What answered, as the API reports it (#99): the report prices a
+            # line by it, and the lines before this field were all Opus 5.
+            getattr(message, "model", None) or MODEL,
         )
     except Exception:
         pass
@@ -826,7 +836,7 @@ def describe_gap(hours) -> str:
 # sentence", "the answer first" -- and a recap is not an answer to anything, so
 # it gets its own note in the same spirit. Only the note: `effort`, the other
 # half of fast thinking, buys a shorter *deliberation*, and a recap runs with
-# thinking disabled, so there is none to shorten.
+# thinking off (`between_tools`, #99), so there is none to shorten.
 RECAP_FAST_BRIEF = (
     "Keep this recap short: one or two sentences about the most recent "
     "conversation, then two follow-up suggestions as a short list, and "
@@ -1219,12 +1229,15 @@ class MykolaAgent:
         with self.client.messages.stream(
             model=MODEL,
             max_tokens=RECAP_MAX_TOKENS,
-            # Opus 5 thinks by default where Opus 4.8 did not, and RECAP_MAX_TOKENS
-            # is a ceiling on thinking *and* text together — a recap that thought
-            # could come back truncated or empty, which the site silently drops.
-            # Keeping thinking off preserves the behaviour the wording was tuned
-            # against; permitted because the default effort is "high" (issue #63).
-            thinking={"type": "disabled"},
+            # The model thinks by default, and RECAP_MAX_TOKENS is a ceiling on
+            # thinking *and* text together — a recap that thought could come
+            # back truncated or empty, which the site silently drops. Keeping
+            # thinking off preserves the behaviour the wording was tuned
+            # against (#63). On Sonnet 5.5 `disabled` is a 400 and
+            # `between_tools` is how thinking is turned off (#99): nothing else
+            # may sit inside `thinking` with it, and effort must stay at high or
+            # below, which the default is.
+            thinking={"type": "between_tools"},
             system=_personalized_system(user_name, hidden_languages),
             messages=[{"role": "user", "content": prompt}],
         ) as stream:
@@ -1311,7 +1324,8 @@ class MykolaAgent:
         started = time.monotonic()
         first_word = None
         for round_no in range(1, MAX_TOOL_ROUNDS + 1):
-            extra = {"output_config": {"effort": FAST_EFFORT}} if fast else {}
+            extra = {"output_config": {
+                "effort": FAST_EFFORT if fast else CHAT_EFFORT}}
             if round_no == MAX_TOOL_ROUNDS:
                 # #90. The last permitted round, reached only because every
                 # round before it ended asking for a tool. Left as it was, a

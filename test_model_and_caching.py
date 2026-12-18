@@ -1,5 +1,6 @@
 """
-Offline checks for the Opus 5 move (#63) and the cached system prompt (#64).
+Offline checks for the model (#63, then Sonnet 5.5 in #99) and the cached
+system prompt (#64).
 Run:  python test_model_and_caching.py
 
 No network: the Anthropic client is replaced by a stand-in that records the
@@ -10,7 +11,7 @@ the cache breakpoint. Both are things a later edit can quietly undo without
 any test failing anywhere else.
 """
 
-from agent import (FAST_BRIEF, FAST_EFFORT, MODEL, RECAP_FAST_BRIEF,
+from agent import (CHAT_EFFORT, FAST_BRIEF, FAST_EFFORT, MODEL, RECAP_FAST_BRIEF,
                    REFUSAL_REPLY, MykolaAgent, _model_label, _personalization, _personalized_system,
                    _stable_system, _system_blocks)
 
@@ -23,6 +24,8 @@ class _TextBlock:
 
 
 class _Message:
+    model = "claude-sonnet-5-5"   # what the API reports it answered on
+
     def __init__(self, text="Good evening.", stop_reason="end_turn"):
         self.content = [_TextBlock(text)] if text else []
         self.stop_reason = stop_reason
@@ -86,9 +89,11 @@ def _agent(message):
 
 def main() -> None:
     # --- the model -------------------------------------------------------
-    assert MODEL == "claude-opus-5", MODEL
+    # Sonnet 5.5 since #99, for cost: about 60% less per reply than Opus 5.
+    assert MODEL == "claude-sonnet-5-5", MODEL
 
     # --- Mykola knows which Claude he is (#63) ---------------------------
+    assert _model_label("claude-sonnet-5-5") == "Claude Sonnet 5.5"
     assert _model_label("claude-opus-5") == "Claude Opus 5"
     assert _model_label("claude-opus-4-8") == "Claude Opus 4.8"
     assert _model_label("claude-haiku-4-5-20251001") == "Claude Haiku 4.5", \
@@ -122,7 +127,7 @@ def main() -> None:
     assert "Anton" not in _stable_system()
     assert "Anton" in _personalization("Anton")
     assert _personalization() == "", "nothing to say means no second block"
-    # Roughly: 512 tokens is Opus 5's minimum cacheable prefix and English
+    # Roughly: 512 tokens is Sonnet 5.5's minimum cacheable prefix and English
     # runs well under 4 characters per token, so this is a safe offline proxy
     # for "long enough to cache" without spending an API call to count.
     assert len(_stable_system()) > 4 * 512, "too short to cache"
@@ -131,10 +136,13 @@ def main() -> None:
     agent = _agent(_Message("A short recap."))
     agent.recap("user: hello\nMykola: good evening", user_name="Anton")
     (recap_call,) = agent.client.messages.calls
-    # Opus 5 thinks when the parameter is omitted; RECAP_MAX_TOKENS caps
+    # Sonnet 5.5 thinks when the parameter is omitted; RECAP_MAX_TOKENS caps
     # thinking and text together, so a thinking recap can arrive truncated —
-    # or empty, which the site silently drops.
-    assert recap_call["thinking"] == {"type": "disabled"}, recap_call["thinking"]
+    # or empty, which the site silently drops. `disabled` is a 400 on Sonnet
+    # 5.5 (#99); `between_tools` is its thinking-off, and takes nothing else
+    # inside `thinking` and no effort above high (the default, sent as none).
+    assert recap_call["thinking"] == {"type": "between_tools"}, recap_call["thinking"]
+    assert "output_config" not in recap_call
     assert recap_call["model"] == MODEL
     assert isinstance(recap_call["system"], str), \
         "the recap is one-shot; there is no second request to read a cache"
@@ -144,6 +152,10 @@ def main() -> None:
     (answer_call,) = agent.client.messages.calls
     assert answer_call["thinking"] == {"type": "adaptive"}
     assert answer_call["model"] == MODEL
+    # Effort is recalibrated on Sonnet 5.5, so it is set, never inherited
+    # (#99): the API's default (high) is not what Opus 5's high was.
+    assert answer_call["output_config"] == {"effort": CHAT_EFFORT}
+    assert CHAT_EFFORT == "medium" and FAST_EFFORT == "low", (CHAT_EFFORT, FAST_EFFORT)
     system = answer_call["system"]
     assert isinstance(system, list) and "cache_control" in system[0], \
         "the chat path re-sends this prompt every turn; it should be cached"
@@ -152,7 +164,7 @@ def main() -> None:
     assert out["response"] == "Good evening, Anton."
 
     # --- a refusal is an answer, not a blank ------------------------------
-    # Opus 5's classifiers decline with HTTP 200, stop_reason "refusal" and no
+    # Sonnet 5.5's classifiers decline with HTTP 200, stop_reason "refusal" and no
     # text. Unhandled that reaches the learner as an empty message.
     agent = _agent(_Message("", stop_reason="refusal"))
     assert agent.answer("...")["response"] == REFUSAL_REPLY
@@ -182,13 +194,13 @@ def main() -> None:
         "turning fast thinking on would give every other learner a different "
         "prompt to cache")
 
-    # Off is the default, and it must send nothing at all rather than an
-    # explicit slow setting: an agent that never hears about effort keeps
-    # whatever the API's own default is.
+    # Off is the default, and it sends CHAT_EFFORT. Until #99 it sent nothing
+    # and took the API's default, which was right on Opus 5; on Sonnet 5.5 the
+    # levels are recalibrated, so the default is no longer a known quantity.
     agent = _agent(_Message("At length."))
     agent.answer("hello")
     (call,) = agent.client.messages.calls
-    assert "output_config" not in call
+    assert call["output_config"] == {"effort": CHAT_EFFORT}
     assert all(FAST_BRIEF not in b["text"] for b in call["system"])
 
     # --- the recap streams, and fast thinking reaches it (kuantorflow#495) ---
@@ -217,12 +229,18 @@ def main() -> None:
     assert prompt.rstrip().endswith(RECAP_FAST_BRIEF),         "the note must come last, so it overrides the lengths above it"
     assert FAST_BRIEF not in prompt and FAST_BRIEF not in call["system"]
     assert "output_config" not in call
-    assert call["thinking"] == {"type": "disabled"}
+    assert call["thinking"] == {"type": "between_tools"}
 
     agent = _agent(_Message("At length."))
     agent.recap("user: hello")
     (call,) = agent.client.messages.calls
     assert RECAP_FAST_BRIEF not in call["messages"][0]["content"],         "off is the default, and it sends no note"
+
+    # --- nothing sends what Sonnet 5.5 rejects (#99) ----------------------
+    # Each of these is a 400 on Sonnet 5.5, and every call site is above.
+    for call in agent.client.messages.calls + [recap_call, answer_call]:
+        assert call["thinking"] != {"type": "disabled"}
+        assert call.get("tool_choice", {"type": "none"})["type"] in ("none", "auto")
 
     print("test_model_and_caching.py: all checks passed")
 

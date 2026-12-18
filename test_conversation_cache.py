@@ -92,7 +92,7 @@ class Usage:
 
 
 class Msg:
-    usage, stop_reason = Usage(), "end_turn"
+    usage, stop_reason, model = Usage(), "end_turn", "claude-sonnet-5-5"
 
 
 print("\nusage logging")
@@ -105,6 +105,8 @@ log.setLevel(logging.INFO)
 
 A._log_usage(Msg())
 check("a call is logged", len(records) == 1)
+check("it names the model that answered (#99), so a report can price it",
+      "model=claude-sonnet-5-5" in records[0].getMessage())
 check("it carries the cache figures",
       "cache_read=3368" in records[0].getMessage() and
       "in=120" in records[0].getMessage())

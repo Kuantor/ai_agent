@@ -79,14 +79,27 @@ symbolic birthday drives his "age" answers.
 
 ## The model and the system prompt (#63/#64)
 
-`MODEL = "claude-opus-5"`. Two things about it are easy to get wrong:
+`MODEL = "claude-sonnet-5-5"` since #99, for cost (about 60% less per reply
+than `claude-opus-5`). Things about it that are easy to get wrong:
 
 - **Thinking is on when you omit the parameter.** On Opus 4.8 omitting it
   meant *no* thinking. `answer()` asks for `{"type": "adaptive"}` and always
-  did; `recap()` passes `{"type": "disabled"}` **on purpose** — its
+  did; `recap()` turns it off **on purpose** with `{"type": "between_tools"}`
+  (`disabled` is a 400 on Sonnet 5.5; `between_tools` takes no other field in
+  `thinking` and no effort above high) — its
   `max_tokens` is 1024 and that ceiling covers thinking and text together, so
   a thinking recap can come back truncated or empty, and an empty recap is
   silently dropped by the site.
+- **Effort is always sent** (#99). Sonnet 5.5's levels are recalibrated, so
+  the API default is not a known quantity: a normal turn runs at
+  `CHAT_EFFORT` (medium), fast thinking at `FAST_EFFORT` (low).
+- **Thinking blocks go back unchanged.** Within one answer the tool rounds
+  append `message.content` as it came, thinking blocks included, and never
+  edit an earlier message; Sonnet 5.5 checks that (preserved thinking).
+  `test_tool_rounds.py` pins it. Forced `tool_choice` (`any`/`tool`) is a
+  400; only `none` is ever sent.
+- **The usage line names the model** (`model=`, as the API reports it), so
+  the cost report can tell Opus-era lines (no field) from Sonnet ones.
 - **A refusal is an HTTP 200**, `stop_reason == "refusal"` with no text. Both
   call sites check for it: `answer()` substitutes `REFUSAL_REPLY` so the
   learner is not left with a blank message, `recap()` returns `""`.
@@ -99,7 +112,7 @@ symbolic birthday drives his "age" answers.
   `mykola.tools`) says how often 5 rounds is not enough, `EMPTY-REPLY` (on
   `mykola.usage`) that the guard fired.
 - **He is told which Claude he is.** `_model_guidance()` renders `MODEL`
-  through `_model_label()` (`claude-opus-5` → "Claude Opus 5") into the prompt,
+  through `_model_label()` (`claude-sonnet-5-5` → "Claude Sonnet 5.5") into the prompt,
   so changing the constant changes what he answers — he can never name a model
   he is not running on. Without it he hedges: he knows he is Claude (#48) but
   nothing in a conversation tells him the version, so he says he cannot tell.
