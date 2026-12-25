@@ -221,3 +221,7 @@ Age-related responses are now guided by dynamic date-aware prompt instructions:
 Validation:
 - Prompt checks in `test_agent_prompt.py` assert both the persona birthday line
   and dynamic age guidance.
+
+## License
+
+© 2026 Anton Kuznietsov. All rights reserved. The code is public for reading and review.
